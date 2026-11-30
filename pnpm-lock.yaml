@@ -186,8 +186,8 @@ importers:
   .:
     devDependencies:
       '@adonis-agora/context':
-        specifier: 0.7.1
-        version: 0.7.1(@adonisjs/core@7.7.0(supports-color@10.2.2))
+        specifier: 0.8.0
+        version: 0.8.0(@adonisjs/core@7.7.0(supports-color@10.2.2))
       '@arethetypeswrong/cli':
         specifier: 0.18.5
         version: 0.18.5
@@ -275,8 +275,8 @@ importers:
 
 packages:
 
-  '@adonis-agora/context@0.7.1':
-    resolution: {integrity: sha512-7XWNuJSbu9DKXSUuc14/zidEbrWcg1SBEjcKGWERBIZbQtG+DhxTyOAGTmUgRNa9LU3ZRY7LN0Wd8UkLkYwpDg==}
+  '@adonis-agora/context@0.8.0':
+    resolution: {integrity: sha512-pDuf2rPd6r7YRxoEnzvgcuZ9JzkF8Zj/0oe4pUGVYQjXFH0G1z/PobTV2SksagpIxBQmFbVt0W7IoBlu1J8aQg==}
     engines: {node: '>=24'}
     peerDependencies:
       '@adonisjs/core': ^7.3.0
@@ -2469,7 +2469,7 @@ packages:
 
 snapshots:
 
-  '@adonis-agora/context@0.7.1(@adonisjs/core@7.7.0(supports-color@10.2.2))':
+  '@adonis-agora/context@0.8.0(@adonisjs/core@7.7.0(supports-color@10.2.2))':
     dependencies:
       '@adonisjs/core': 7.7.0(supports-color@10.2.2)
 

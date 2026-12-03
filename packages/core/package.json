@@ -121,7 +121,7 @@
     }
   },
   "devDependencies": {
-    "@adonisjs/assembler": "8.6.1",
+    "@adonisjs/assembler": "8.6.2",
     "@adonisjs/core": "7.7.1",
     "@adonisjs/queue": "0.7.0",
     "@adonisjs/redis": "11.0.0",

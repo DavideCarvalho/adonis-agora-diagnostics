@@ -187,7 +187,7 @@ importers:
     devDependencies:
       '@adonis-agora/context':
         specifier: 0.8.0
-        version: 0.8.0(@adonisjs/core@7.7.1(supports-color@10.2.2))
+        version: 0.8.0(@adonisjs/core@7.7.2(supports-color@10.2.2))
       '@arethetypeswrong/cli':
         specifier: 0.18.5
         version: 0.18.5
@@ -231,14 +231,14 @@ importers:
         specifier: 8.6.2
         version: 8.6.2(typescript@7.0.2)
       '@adonisjs/core':
-        specifier: 7.7.1
-        version: 7.7.1(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2)
+        specifier: 7.7.2
+        version: 7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2)
       '@adonisjs/queue':
         specifier: 0.7.0
-        version: 0.7.0(@adonisjs/assembler@8.6.2(typescript@7.0.2))(@adonisjs/core@7.7.1(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2))(@adonisjs/redis@11.0.0(@adonisjs/core@7.7.1(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2))(supports-color@10.2.2))(@opentelemetry/api@1.10.0)(@opentelemetry/core@3.1.1(@opentelemetry/api@1.10.0))(ioredis@6.1.0(supports-color@10.2.2))
+        version: 0.7.0(@adonisjs/assembler@8.6.2(typescript@7.0.2))(@adonisjs/core@7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2))(@adonisjs/redis@11.0.0(@adonisjs/core@7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2))(supports-color@10.2.2))(@opentelemetry/api@1.10.0)(@opentelemetry/core@3.1.1(@opentelemetry/api@1.10.0))(ioredis@6.1.0(supports-color@10.2.2))
       '@adonisjs/redis':
         specifier: 11.0.0
-        version: 11.0.0(@adonisjs/core@7.7.1(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2))(supports-color@10.2.2)
+        version: 11.0.0(@adonisjs/core@7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2))(supports-color@10.2.2)
       '@opentelemetry/api':
         specifier: 1.10.0
         version: 1.10.0
@@ -314,8 +314,8 @@ packages:
     resolution: {integrity: sha512-YVDRL8xHCtM6iMnAefOBaz6iXVpojwBPDQWPKxnVSucycYeNGrGitJiLy+cGaeAU7Gjm8al9SJRJt3rRPr5PKg==}
     engines: {node: '>=24.0.0'}
 
-  '@adonisjs/core@7.7.1':
-    resolution: {integrity: sha512-+Jo+IAVE0SJdLVPAofoMWBEhgdps1+Vysatti0vJXdYhsWdtoONsNVYsu9AvV36b6XerNkAfnlVHW8fnx+/xrA==}
+  '@adonisjs/core@7.7.2':
+    resolution: {integrity: sha512-9wcOXhf08CdXQXYaUNrPAWL0b8t6ZZ68lJhwkbmRSnzwNfXUvqebtfZJLl0s2roTQNm1pzRPnC69R0KrRHsa9w==}
     engines: {node: '>=24.0.0'}
     hasBin: true
     peerDependencies:
@@ -2459,9 +2459,9 @@ packages:
 
 snapshots:
 
-  '@adonis-agora/context@0.8.0(@adonisjs/core@7.7.1(supports-color@10.2.2))':
+  '@adonis-agora/context@0.8.0(@adonisjs/core@7.7.2(supports-color@10.2.2))':
     dependencies:
-      '@adonisjs/core': 7.7.1(supports-color@10.2.2)
+      '@adonisjs/core': 7.7.2(supports-color@10.2.2)
 
   '@adonisjs/ace@14.1.2':
     dependencies:
@@ -2558,7 +2558,7 @@ snapshots:
     dependencies:
       '@poppinss/utils': 7.1.2
 
-  '@adonisjs/core@7.7.1(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2)':
+  '@adonisjs/core@7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2)':
     dependencies:
       '@adonisjs/ace': 14.1.2
       '@adonisjs/application': 9.1.1(@adonisjs/assembler@8.6.2(typescript@7.0.2))(@adonisjs/config@6.1.0)(@adonisjs/fold@11.1.1)
@@ -2589,7 +2589,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@adonisjs/core@7.7.1(supports-color@10.2.2)':
+  '@adonisjs/core@7.7.2(supports-color@10.2.2)':
     dependencies:
       '@adonisjs/ace': 14.1.2
       '@adonisjs/application': 9.1.1(@adonisjs/config@6.1.0)(@adonisjs/fold@11.1.1)
@@ -2723,13 +2723,13 @@ snapshots:
       abstract-logging: 2.0.1
       pino: 10.4.0
 
-  '@adonisjs/queue@0.7.0(@adonisjs/assembler@8.6.2(typescript@7.0.2))(@adonisjs/core@7.7.1(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2))(@adonisjs/redis@11.0.0(@adonisjs/core@7.7.1(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2))(supports-color@10.2.2))(@opentelemetry/api@1.10.0)(@opentelemetry/core@3.1.1(@opentelemetry/api@1.10.0))(ioredis@6.1.0(supports-color@10.2.2))':
+  '@adonisjs/queue@0.7.0(@adonisjs/assembler@8.6.2(typescript@7.0.2))(@adonisjs/core@7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2))(@adonisjs/redis@11.0.0(@adonisjs/core@7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2))(supports-color@10.2.2))(@opentelemetry/api@1.10.0)(@opentelemetry/core@3.1.1(@opentelemetry/api@1.10.0))(ioredis@6.1.0(supports-color@10.2.2))':
     dependencies:
       '@adonisjs/assembler': 8.6.2(typescript@7.0.2)
-      '@adonisjs/core': 7.7.1(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2)
+      '@adonisjs/core': 7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2)
       '@boringnode/queue': 0.9.1(@opentelemetry/api@1.10.0)(@opentelemetry/core@3.1.1(@opentelemetry/api@1.10.0))(ioredis@6.1.0(supports-color@10.2.2))
     optionalDependencies:
-      '@adonisjs/redis': 11.0.0(@adonisjs/core@7.7.1(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2))(supports-color@10.2.2)
+      '@adonisjs/redis': 11.0.0(@adonisjs/core@7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2))(supports-color@10.2.2)
     transitivePeerDependencies:
       - '@opentelemetry/api'
       - '@opentelemetry/core'
@@ -2737,9 +2737,9 @@ snapshots:
       - ioredis
       - knex
 
-  '@adonisjs/redis@11.0.0(@adonisjs/core@7.7.1(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2))(supports-color@10.2.2)':
+  '@adonisjs/redis@11.0.0(@adonisjs/core@7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2))(supports-color@10.2.2)':
     dependencies:
-      '@adonisjs/core': 7.7.1(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2)
+      '@adonisjs/core': 7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2)
       '@poppinss/utils': 7.1.2
       emittery: 1.2.1
       ioredis: 6.1.0(supports-color@10.2.2)

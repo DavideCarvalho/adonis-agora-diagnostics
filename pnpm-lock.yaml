@@ -235,7 +235,7 @@ importers:
         version: 7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2)
       '@adonisjs/queue':
         specifier: 0.7.0
-        version: 0.7.0(@adonisjs/assembler@8.6.2(typescript@7.0.2))(@adonisjs/core@7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2))(@adonisjs/redis@11.0.0(@adonisjs/core@7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2))(supports-color@10.2.2))(@opentelemetry/api@1.10.0)(@opentelemetry/core@3.1.1(@opentelemetry/api@1.10.0))(ioredis@6.1.0(supports-color@10.2.2))
+        version: 0.7.0(@adonisjs/assembler@8.6.2(typescript@7.0.2))(@adonisjs/core@7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2))(@adonisjs/redis@11.0.0(@adonisjs/core@7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2))(supports-color@10.2.2))(@opentelemetry/api@1.10.0)(@opentelemetry/core@3.1.1(@opentelemetry/api@1.10.0))(ioredis@6.1.1(supports-color@10.2.2))
       '@adonisjs/redis':
         specifier: 11.0.0
         version: 11.0.0(@adonisjs/core@7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2))(supports-color@10.2.2)
@@ -258,8 +258,8 @@ importers:
         specifier: 26.6.11
         version: 26.6.11
       ioredis:
-        specifier: 6.1.0
-        version: 6.1.0(supports-color@10.2.2)
+        specifier: 6.1.1
+        version: 6.1.1(supports-color@10.2.2)
       ioredis5:
         specifier: npm:ioredis@5.11.1
         version: ioredis@5.11.1(supports-color@10.2.2)
@@ -1680,8 +1680,8 @@ packages:
     resolution: {integrity: sha512-ehuGcf94bQXhfagULNXrJdfnWO38v070jxSx/qE87Kjzmu2fU7ro5EFAb+OPituLqgfyuQaym5DlrNydW2sJ9A==}
     engines: {node: '>=12.22.0'}
 
-  ioredis@6.1.0:
-    resolution: {integrity: sha512-0ooWUoxEiWEcCA0FFBsmCnYHnjiFgWPQwA144NxpQzLIVkW20JUjAoKtMg+7spFn+6OAI68XwpcLcGKW5xe4UA==}
+  ioredis@6.1.1:
+    resolution: {integrity: sha512-aLLXoW/hhTysX3B2DFhVRZSaJ2J58xWDh7Z96Eyvph8sYQI7TBTzQ2emR7dqdHO+2+JpfVJut5zaXHYFJQRhVQ==}
     engines: {node: '>=20.0.0'}
 
   ipaddr.js@1.9.1:
@@ -2723,11 +2723,11 @@ snapshots:
       abstract-logging: 2.0.1
       pino: 10.4.0
 
-  '@adonisjs/queue@0.7.0(@adonisjs/assembler@8.6.2(typescript@7.0.2))(@adonisjs/core@7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2))(@adonisjs/redis@11.0.0(@adonisjs/core@7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2))(supports-color@10.2.2))(@opentelemetry/api@1.10.0)(@opentelemetry/core@3.1.1(@opentelemetry/api@1.10.0))(ioredis@6.1.0(supports-color@10.2.2))':
+  '@adonisjs/queue@0.7.0(@adonisjs/assembler@8.6.2(typescript@7.0.2))(@adonisjs/core@7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2))(@adonisjs/redis@11.0.0(@adonisjs/core@7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2))(supports-color@10.2.2))(@opentelemetry/api@1.10.0)(@opentelemetry/core@3.1.1(@opentelemetry/api@1.10.0))(ioredis@6.1.1(supports-color@10.2.2))':
     dependencies:
       '@adonisjs/assembler': 8.6.2(typescript@7.0.2)
       '@adonisjs/core': 7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2)
-      '@boringnode/queue': 0.9.1(@opentelemetry/api@1.10.0)(@opentelemetry/core@3.1.1(@opentelemetry/api@1.10.0))(ioredis@6.1.0(supports-color@10.2.2))
+      '@boringnode/queue': 0.9.1(@opentelemetry/api@1.10.0)(@opentelemetry/core@3.1.1(@opentelemetry/api@1.10.0))(ioredis@6.1.1(supports-color@10.2.2))
     optionalDependencies:
       '@adonisjs/redis': 11.0.0(@adonisjs/core@7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2))(supports-color@10.2.2)
     transitivePeerDependencies:
@@ -2742,7 +2742,7 @@ snapshots:
       '@adonisjs/core': 7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2)
       '@poppinss/utils': 7.1.2
       emittery: 1.2.1
-      ioredis: 6.1.0(supports-color@10.2.2)
+      ioredis: 6.1.1(supports-color@10.2.2)
     transitivePeerDependencies:
       - supports-color
 
@@ -2869,7 +2869,7 @@ snapshots:
     dependencies:
       '@poppinss/utils': 7.1.2
 
-  '@boringnode/queue@0.9.1(@opentelemetry/api@1.10.0)(@opentelemetry/core@3.1.1(@opentelemetry/api@1.10.0))(ioredis@6.1.0(supports-color@10.2.2))':
+  '@boringnode/queue@0.9.1(@opentelemetry/api@1.10.0)(@opentelemetry/core@3.1.1(@opentelemetry/api@1.10.0))(ioredis@6.1.1(supports-color@10.2.2))':
     dependencies:
       '@lukeed/ms': 2.0.2
       '@poppinss/utils': 7.1.2
@@ -2877,7 +2877,7 @@ snapshots:
     optionalDependencies:
       '@opentelemetry/api': 1.10.0
       '@opentelemetry/core': 3.1.1(@opentelemetry/api@1.10.0)
-      ioredis: 6.1.0(supports-color@10.2.2)
+      ioredis: 6.1.1(supports-color@10.2.2)
 
   '@boringnode/route-matcher@0.1.2': {}
 
@@ -3759,7 +3759,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  ioredis@6.1.0(supports-color@10.2.2):
+  ioredis@6.1.1(supports-color@10.2.2):
     dependencies:
       '@ioredis/commands': 2.4.0
       debug: 4.4.3(supports-color@10.2.2)

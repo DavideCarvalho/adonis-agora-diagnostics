@@ -132,7 +132,7 @@
     "@tanstack/intent": "0.5.7",
     "@types/node": "26.6.11",
     "ioredis": "6.1.1",
-    "ioredis5": "npm:ioredis@5.11.1",
+    "ioredis5": "npm:ioredis@6.1.1",
     "typescript": "7.0.2",
     "vite": "8.4.1",
     "vitest": "5.1.2"

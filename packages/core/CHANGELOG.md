@@ -1,5 +1,11 @@
 # @adonis-agora/diagnostics
 
+## 1.0.2
+
+### Patch Changes
+
+- [#224](https://github.com/DavideCarvalho/adonis-agora-diagnostics/pull/224) [`d799bc1`](https://github.com/DavideCarvalho/adonis-agora-diagnostics/commit/d799bc1865ec84c3895e89a54eb8072c9648c265) Thanks [@DavideCarvalho](https://github.com/DavideCarvalho)! - chore(deps): refresh dependency versions within patch/minor ranges.
+
 ## 1.0.1
 
 ### Patch Changes

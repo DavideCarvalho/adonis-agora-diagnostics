@@ -47,6 +47,30 @@ onDiagnostic('resilience', (event) => log(event))        // every resilience eve
 onDiagnostic('authz', 'decision', (event) => audit(event)) // one exact channel
 ```
 
+## Live config reload
+
+`config/diagnostics.ts` accepts a plain `defineConfig({...})` object or a `configProvider` from
+`@adonisjs/core`. Import the runtime from `@adonis-agora/diagnostics/services/main` and reload it
+when the config server reports a `diagnostics.*` change:
+
+```ts
+import config from '@adonis-agora/config/services/main'
+import diagnostics from '@adonis-agora/diagnostics/services/main'
+
+config.onChange('diagnostics.*', () => {
+  void diagnostics.reload().catch((error) => {
+    logger.warn({ err: error }, 'invalid diagnostics config; keeping the previous one')
+  })
+})
+```
+
+`diagnostics.reload()` (or `reload(nextConfig)` with a config passed directly) re-resolves the
+source, validates with `defineConfig`/role/transport checks, and atomically swaps the OTel bridge,
+the selected transport/listener dispatch (`default`, `transports`, `role`, `forward`, `nodeId`) and
+the `recent` buffer. A failing reload keeps the previous config working. `listenersPath` and
+`devTools` are boot-only and refused on reload. See the
+[package README](./packages/core/README.md#live-config-reload-no-redeploy) for details.
+
 ## Packages
 
 | Package | What |

@@ -1,5 +1,5 @@
 import type { ChannelSelection } from './relay.js';
-import type { DiagnosticsRole } from './role.js';
+import { type DiagnosticsRole, resolveRole } from './role.js';
 import { type TransportProvider, transports } from './transports/factory.js';
 
 /**
@@ -60,8 +60,27 @@ export interface DiagnosticsConfig {
   devTools?: boolean;
 }
 
-/** Identity helper giving `config/diagnostics.ts` full type-checking. */
+/** Identity helper giving `config/diagnostics.ts` full type-checking, plus the library's config checks. */
 export function defineConfig(config: DiagnosticsConfig): DiagnosticsConfig {
+  if (config === null || typeof config !== 'object' || Array.isArray(config)) {
+    throw new Error('@adonis-agora/diagnostics: config must be an object');
+  }
+  // Validate the fields that must fail before boot/reload swaps anything.
+  resolveRole(config);
+  const recent = config.recent;
+  if (recent !== undefined && typeof recent !== 'boolean') {
+    if (recent === null || typeof recent !== 'object' || Array.isArray(recent)) {
+      throw new Error(
+        '@adonis-agora/diagnostics: config.recent must be a boolean or { size: number }',
+      );
+    }
+    const size = recent.size;
+    if (size !== undefined && (!Number.isInteger(size) || size < 1)) {
+      throw new Error(
+        `@adonis-agora/diagnostics: recent.size must be a positive integer (got ${String(size)})`,
+      );
+    }
+  }
   return config;
 }
 

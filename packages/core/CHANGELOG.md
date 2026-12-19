@@ -1,5 +1,11 @@
 # @adonis-agora/diagnostics
 
+## 1.1.0
+
+### Minor Changes
+
+- [#234](https://github.com/DavideCarvalho/adonis-agora-diagnostics/pull/234) [`e5a741a`](https://github.com/DavideCarvalho/adonis-agora-diagnostics/commit/e5a741a3bdc9f019480a7adc86f235c944581350) Thanks [@DavideCarvalho](https://github.com/DavideCarvalho)! - Support `configProvider` resolution and live config reload on the main singleton (`reload(nextConfig?)`), with validation, atomic swap, rollback to the previous config on failure, and boot-only field guards.
+
 ## 1.0.2
 
 ### Patch Changes

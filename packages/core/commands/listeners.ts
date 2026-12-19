@@ -1,6 +1,6 @@
 import { BaseCommand } from '@adonisjs/core/ace';
 import type { CommandOptions } from '@adonisjs/core/types/ace';
-import type { DiagnosticsConfig } from '../src/define_config.js';
+import { resolveConfigSource } from '../src/config_source.js';
 import { listListeners } from '../src/dev_tools/tools.js';
 
 /**
@@ -47,8 +47,12 @@ export default class DiagnosticsListenersList extends BaseCommand {
     }
 
     const lib = this.lib?.trim() || undefined;
+    const config = await resolveConfigSource(
+      this.app,
+      this.app.config.get<unknown>('diagnostics', {}) ?? {},
+    );
     const { transport, items } = listListeners(
-      { config: () => this.app.config.get<DiagnosticsConfig>('diagnostics', {}) ?? {} },
+      { config: () => config },
       lib !== undefined ? { lib } : {},
     );
     const data = items.slice((page - 1) * size, page * size);

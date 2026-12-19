@@ -2,6 +2,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { ApplicationService } from '@adonisjs/core/types';
+import { resolveConfigSource } from '../config_source.js';
 import type { DiagnosticsConfig } from '../define_config.js';
 import { DEFAULT_LISTENERS_PATH } from '../listener_paths.js';
 import { appKeyOf, relayModeLabel } from '../transports/auto_auth.js';
@@ -28,8 +29,8 @@ import {
 const DOCS = 'https://davidecarvalho.github.io/agora/docs/diagnostics';
 const ROLES = ['all', 'api', 'worker'];
 
-function configOf(app: ApplicationService): DiagnosticsConfig {
-  return app.config.get<DiagnosticsConfig | undefined>('diagnostics', {}) ?? {};
+async function configOf(app: ApplicationService): Promise<DiagnosticsConfig> {
+  return resolveConfigSource(app, app.config.get<unknown>('diagnostics', {}) ?? {});
 }
 
 async function readExports(dir: string): Promise<Record<string, unknown> | null> {
@@ -182,8 +183,8 @@ async function probeCipher(
 }
 
 /** The selected Redis or queue transport, with what it is configured to authenticate with. */
-function relayOf(app: ApplicationService) {
-  const config = configOf(app);
+async function relayOf(app: ApplicationService) {
+  const config = await configOf(app);
   const name = config.default;
   const provider = name ? config.transports?.[name] : undefined;
   const kind = transportInfo(provider)?.kind;
@@ -197,7 +198,7 @@ function relayOf(app: ApplicationService) {
  * config and the environment only).
  */
 async function checkRelayAuth(app: ApplicationService): Promise<AgoraDoctorResult> {
-  const relay = relayOf(app);
+  const relay = await relayOf(app);
   if (!relay) return { status: 'skip', message: 'no Redis or queue transport selected' };
   const { auth, kind, label } = relay;
   const what = kind === 'redis' ? 'the Redis relay' : 'the queue transport';
@@ -251,7 +252,7 @@ async function checkRelayAuth(app: ApplicationService): Promise<AgoraDoctorResul
  * can encrypt and decrypt with it. The automatic `APP_KEY` mode has no key to probe.
  */
 async function checkRelayAuthKey(app: ApplicationService): Promise<AgoraDoctorResult> {
-  const relay = relayOf(app);
+  const relay = await relayOf(app);
   if (!relay) return { status: 'skip', message: 'no Redis or queue transport selected' };
   const { auth, label } = relay;
   if (!auth.crypto) return { status: 'skip', message: `${label} does not use a crypto key` };
@@ -289,7 +290,7 @@ export function diagnosticsDoctorChecks(): AgoraDoctorCheck[] {
       lib: 'diagnostics',
       title: 'Transport',
       async run(app): Promise<AgoraDoctorResult> {
-        const config = configOf(app);
+        const config = await configOf(app);
         const name = config.default;
         if (!name) return { status: 'ok', message: 'local only (no default transport)' };
         const provider = config.transports?.[name];
@@ -318,8 +319,8 @@ export function diagnosticsDoctorChecks(): AgoraDoctorCheck[] {
       id: 'diagnostics.role',
       lib: 'diagnostics',
       title: 'Role and transport',
-      run(app): AgoraDoctorResult | AgoraDoctorResult[] {
-        const config = configOf(app);
+      async run(app): Promise<AgoraDoctorResult> {
+        const config = await configOf(app);
         const role = config.role ?? 'all';
         if (!ROLES.includes(role)) {
           return {
@@ -358,8 +359,8 @@ export function diagnosticsDoctorChecks(): AgoraDoctorCheck[] {
       id: 'diagnostics.recent-buffer',
       lib: 'diagnostics',
       title: 'Recent-events buffer',
-      run(app): AgoraDoctorResult {
-        const recent = configOf(app).recent;
+      async run(app): Promise<AgoraDoctorResult> {
+        const recent = (await configOf(app)).recent;
         const on = recent === true || (typeof recent === 'object' && recent !== null);
         const size = typeof recent === 'object' && recent !== null ? recent.size : undefined;
         if (size !== undefined && (!Number.isInteger(size) || size < 1)) {
@@ -394,7 +395,7 @@ export function diagnosticsDoctorChecks(): AgoraDoctorCheck[] {
       lib: 'diagnostics',
       title: 'Listeners directory',
       async run(app): Promise<AgoraDoctorResult> {
-        const path = configOf(app).listenersPath;
+        const path = (await configOf(app)).listenersPath;
         if (path === false) return { status: 'skip', message: 'listener discovery is off' };
         const dir = app.makePath(path ?? DEFAULT_LISTENERS_PATH);
         const exists = await stat(dir)
@@ -418,7 +419,7 @@ export function diagnosticsDoctorChecks(): AgoraDoctorCheck[] {
       lib: 'diagnostics',
       title: 'OpenTelemetry bridge',
       async run(app): Promise<AgoraDoctorResult[]> {
-        if (configOf(app).otel === false) {
+        if ((await configOf(app)).otel === false) {
           return [{ status: 'skip', message: 'the OpenTelemetry bridge is off (otel: false)' }];
         }
         const root = app.makePath();

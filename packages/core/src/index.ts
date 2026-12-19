@@ -79,6 +79,13 @@ export {
   parseChannelName,
 } from './relay.js';
 export {
+  DiagnosticsService,
+  type DiagnosticsServiceHooks,
+  findDiagnosticsService,
+  getDiagnosticsService,
+  resetDiagnosticsService,
+} from './service.js';
+export {
   type DiagnosticHandler,
   type OnDiagnosticOptions,
   onDiagnostic,

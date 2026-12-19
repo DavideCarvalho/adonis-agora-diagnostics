@@ -37,6 +37,11 @@
       "import": "./dist/providers/diagnostics_provider.js",
       "default": "./dist/providers/diagnostics_provider.js"
     },
+    "./services/main": {
+      "types": "./dist/src/services/main.d.ts",
+      "import": "./dist/src/services/main.js",
+      "default": "./dist/src/services/main.js"
+    },
     "./configure": {
       "types": "./dist/configure.d.ts",
       "import": "./dist/configure.js",

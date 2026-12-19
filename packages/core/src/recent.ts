@@ -232,8 +232,10 @@ export function startRecentEvents(size = DEFAULT_RECENT_SIZE): RecentEventsBuffe
     active.start();
     return active;
   }
+  // Construct before stopping the old buffer: a bad size leaves the running one untouched.
+  const next = new RecentEventsBuffer(size);
   active?.stop();
-  active = new RecentEventsBuffer(size);
+  active = next;
   active.start();
   return active;
 }

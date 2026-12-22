@@ -1,5 +1,15 @@
 # @adonis-agora/diagnostics
 
+## 1.1.1
+
+### Patch Changes
+
+- [#241](https://github.com/DavideCarvalho/adonis-agora-diagnostics/pull/241) [`9ad311e`](https://github.com/DavideCarvalho/adonis-agora-diagnostics/commit/9ad311e7c3349ad874fd6791ee59e1655ab129b9) Thanks [@DavideCarvalho](https://github.com/DavideCarvalho)! - Trim hot-path allocations: memoize the last channel pair in `emit`/`trace`, avoid temporary
+  spread objects in envelopes and recent-buffer entries, guard `trace` phase allocations and
+  `performance.now()` reads on actual phase subscribers, replace the string-keyed listener match
+  cache with a nested map, subscribe exact-event listeners only to their own channel, and skip
+  redundant `JSON.stringify`/`Buffer.byteLength` work for small recent-buffer payloads.
+
 ## 1.1.0
 
 ### Minor Changes

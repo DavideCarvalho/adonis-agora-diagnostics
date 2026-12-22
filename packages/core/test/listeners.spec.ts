@@ -1,6 +1,6 @@
 import diagnostics_channel from 'node:diagnostics_channel';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { channelName, emit } from '../src/channel.js';
+import { channelName, emit, getChannel } from '../src/channel.js';
 import type { ListenerDelivery } from '../src/delivery.js';
 import {
   bindListenerInvoker,
@@ -365,6 +365,48 @@ describe('listener dispatch', () => {
     emit('agent', 'run.finished', {});
     await nextTurn();
     expect(calls).toHaveLength(1);
+  });
+
+  it('subscribes only the exact channel of an exact-event listener', async () => {
+    class Exact {
+      handle(_event: DiagnosticEvent) {}
+    }
+    const unrelated = diagnostics_channel.channel(channelName('agent', 'run.started'));
+    const exact = diagnostics_channel.channel(channelName('agent', 'run.finished'));
+    onDiagnostic('agent', 'run.finished', [Exact, 'handle']);
+    stop = startListenerDispatch({
+      invoke: createListenerInvoker(make),
+      onListenerError: () => {},
+      onDeliveryError: vi.fn(),
+    });
+    expect(exact.hasSubscribers).toBe(true);
+    expect(unrelated.hasSubscribers).toBe(false);
+
+    // A channel of the same lib registered later is not subscribed either.
+    const late = diagnostics_channel.channel(channelName('agent', 'late.event'));
+    emit('agent', 'late.event', {});
+    expect(late.hasSubscribers).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
+  it('subscribes every channel of a lib for pattern and lib-wide listeners', async () => {
+    class Wide {
+      pattern(_event: DiagnosticEvent) {}
+      all(_event: DiagnosticEvent) {}
+    }
+    const current = getChannel('agent', 'run.finished');
+    onDiagnostic('agent', /^run\./, [Wide, 'pattern']);
+    onDiagnostic('agent', [Wide, 'all']);
+    stop = startListenerDispatch({
+      invoke: createListenerInvoker(make),
+      onListenerError: () => {},
+      onDeliveryError: vi.fn(),
+    });
+    expect(current.hasSubscribers).toBe(true);
+
+    const future = diagnostics_channel.channel(channelName('agent', 'future.event'));
+    emit('agent', 'future.event', {});
+    expect(future.hasSubscribers).toBe(true);
   });
 });
 

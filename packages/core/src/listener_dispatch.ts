@@ -151,7 +151,12 @@ export function startListenerDispatch(options: ListenerDispatchOptions): () => v
 
   const sync = (): void => {
     for (const listener of registeredListeners()) {
-      if (typeof listener.event === 'string') subscribe(channelName(listener.lib, listener.event));
+      // An exact-event listener only needs its own channel; only wildcard/RegExp listeners need
+      // every current and future channel of the lib.
+      if (typeof listener.event === 'string') {
+        subscribe(channelName(listener.lib, listener.event));
+        continue;
+      }
       if (libs.has(listener.lib)) continue;
       libs.add(listener.lib);
       for (const name of registeredChannels()) if (libOf(name) === listener.lib) subscribe(name);

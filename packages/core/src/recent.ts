@@ -64,8 +64,33 @@ function redact(value: unknown, depth = 0): unknown {
   return out;
 }
 
-/** The payload as kept in the buffer: redacted, and cut to {@link RECENT_PAYLOAD_BYTES}. */
+/**
+ * The payload as kept in the buffer: redacted, and cut to {@link RECENT_PAYLOAD_BYTES}.
+ * A JSON string's UTF-8 length is at most 6 bytes per UTF-16 code unit (a control character
+ * becomes `\u00XX`), and at most 3 bytes per JSON code unit (non-ASCII stays raw), so small
+ * values skip `Buffer.byteLength`.
+ */
 export function boundPayload(payload: unknown): unknown {
+  if (
+    payload === null ||
+    payload === undefined ||
+    typeof payload === 'boolean' ||
+    typeof payload === 'number'
+  ) {
+    return payload;
+  }
+  if (typeof payload === 'string') {
+    // A short string always serializes to at most 6 bytes per code unit, under the 2 KB bound.
+    if (payload.length * 6 <= RECENT_PAYLOAD_BYTES) return payload;
+    const json = JSON.stringify(payload);
+    const bytes = Buffer.byteLength(json);
+    if (bytes <= RECENT_PAYLOAD_BYTES) return payload;
+    return {
+      truncated: true,
+      bytes,
+      preview: `${Buffer.from(json).subarray(0, RECENT_PAYLOAD_BYTES).toString('utf8')}…`,
+    };
+  }
   let json: string | undefined;
   const safe = redact(payload);
   try {
@@ -74,6 +99,7 @@ export function boundPayload(payload: unknown): unknown {
     return '[unserializable]';
   }
   if (json === undefined) return undefined;
+  if (json.length * 3 <= RECENT_PAYLOAD_BYTES) return safe;
   const bytes = Buffer.byteLength(json);
   if (bytes <= RECENT_PAYLOAD_BYTES) return safe;
   return {
@@ -146,21 +172,22 @@ export class RecentEventsBuffer {
     try {
       if (envelope === null || typeof envelope !== 'object') return;
       const span = 'phase' in envelope && typeof envelope.phase === 'string' ? envelope : null;
-      const entry: RecentEvent = {
-        ...(envelope.id !== undefined ? { id: envelope.id } : {}),
-        ts: envelope.ts,
-        lib: envelope.lib,
-        event: envelope.event,
-        ...(envelope.traceId !== undefined ? { traceId: envelope.traceId } : {}),
-        ...(envelope.durationMs !== undefined ? { durationMs: envelope.durationMs } : {}),
-        ...('app' in envelope && typeof envelope.app === 'string' ? { app: envelope.app } : {}),
-        payload: boundPayload(envelope.payload),
-        ...(span !== null ? { phase: span.phase, spanId: span.spanId } : {}),
-        ...(span !== null && span.result !== undefined
-          ? { result: boundPayload(span.result) }
-          : {}),
-        ...(span !== null && span.error !== undefined ? { error: describeError(span.error) } : {}),
-      };
+      // Assign in the interface's key order, only the keys that are present (no spread objects).
+      const entry = {} as RecentEvent;
+      if (envelope.id !== undefined) entry.id = envelope.id;
+      entry.ts = envelope.ts;
+      entry.lib = envelope.lib;
+      entry.event = envelope.event;
+      if (envelope.traceId !== undefined) entry.traceId = envelope.traceId;
+      if (envelope.durationMs !== undefined) entry.durationMs = envelope.durationMs;
+      if ('app' in envelope && typeof envelope.app === 'string') entry.app = envelope.app;
+      entry.payload = boundPayload(envelope.payload);
+      if (span !== null) {
+        entry.phase = span.phase;
+        entry.spanId = span.spanId;
+        if (span.result !== undefined) entry.result = boundPayload(span.result);
+        if (span.error !== undefined) entry.error = describeError(span.error);
+      }
       this.#ring[this.#next] = entry;
       this.#next = (this.#next + 1) % this.size;
       this.#count = Math.min(this.#count + 1, this.size);

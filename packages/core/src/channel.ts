@@ -66,10 +66,19 @@ function validApp(app: unknown): string | undefined {
  * once per pair (on the cache miss), so discovery is unchanged.
  */
 const channelCache = new Map<string, Map<string, Channel>>();
+// One-entry memo in front of channelCache: a hot emitter usually touches the same pair repeatedly.
+let lastLib: string | undefined;
+let lastEvent: string | undefined;
+let lastChannel: Channel | undefined;
 
 // Drop the memo cache whenever the registry is reset (test-only), so the next
 // getChannel re-registers every channel. See onRegistryReset in registry.ts.
-onRegistryReset(() => channelCache.clear());
+onRegistryReset(() => {
+  channelCache.clear();
+  lastLib = undefined;
+  lastEvent = undefined;
+  lastChannel = undefined;
+});
 
 /**
  * The memoized `node:diagnostics_channel` for a `<lib>`/`<event>` pair. Node
@@ -83,10 +92,16 @@ onRegistryReset(() => channelCache.clear());
  * return the cached object after two map lookups.
  */
 export function getChannel(lib: string, event: string): Channel {
+  if (lib === lastLib && event === lastEvent && lastChannel !== undefined) return lastChannel;
   let byEvent = channelCache.get(lib);
   if (byEvent !== undefined) {
     const cached = byEvent.get(event);
-    if (cached !== undefined) return cached;
+    if (cached !== undefined) {
+      lastLib = lib;
+      lastEvent = event;
+      lastChannel = cached;
+      return cached;
+    }
   } else {
     byEvent = new Map<string, Channel>();
     channelCache.set(lib, byEvent);
@@ -95,6 +110,9 @@ export function getChannel(lib: string, event: string): Channel {
   const channel = diagnostics_channel.channel(name);
   registerChannel(name);
   byEvent.set(event, channel);
+  lastLib = lib;
+  lastEvent = event;
+  lastChannel = channel;
   return channel;
 }
 
@@ -137,22 +155,58 @@ export function emit<TLib extends LibOf, TEvent extends EventOf<TLib>>(
   try {
     // Load-shedding gate: consulted only when subscribed, before any allocation.
     // A throwing sampler is treated as a skip (caught below) — never published.
-    if (opts?.sample !== undefined && !opts.sample()) return;
+    if (opts !== undefined && opts.sample !== undefined && !opts.sample()) return;
     const traceId = opts?.traceId ?? resolveTraceId();
     const app = opts?.app === undefined ? undefined : validApp(opts.app);
-    const envelope: DiagnosticEvent = {
-      v: SCHEMA_VERSION,
-      id: randomUUID(),
-      ts: Date.now(),
-      lib,
-      event,
-      traceId,
-      payload,
-      // Only set the key when a duration was provided — omitting it keeps the
-      // envelope shape monomorphic (no undefined-valued key on common events).
-      ...(opts?.durationMs !== undefined && { durationMs: opts.durationMs }),
-      ...(app !== undefined && { app }),
-    };
+    const durationMs = opts?.durationMs;
+    // One literal per optional-key combination: no temporary spread objects, and
+    // no undefined-valued key on common events (each shape stays monomorphic).
+    let envelope: DiagnosticEvent;
+    if (durationMs !== undefined && app !== undefined) {
+      envelope = {
+        v: SCHEMA_VERSION,
+        id: randomUUID(),
+        ts: Date.now(),
+        lib,
+        event,
+        traceId,
+        payload,
+        durationMs,
+        app,
+      };
+    } else if (durationMs !== undefined) {
+      envelope = {
+        v: SCHEMA_VERSION,
+        id: randomUUID(),
+        ts: Date.now(),
+        lib,
+        event,
+        traceId,
+        payload,
+        durationMs,
+      };
+    } else if (app !== undefined) {
+      envelope = {
+        v: SCHEMA_VERSION,
+        id: randomUUID(),
+        ts: Date.now(),
+        lib,
+        event,
+        traceId,
+        payload,
+        app,
+      };
+    } else {
+      envelope = {
+        v: SCHEMA_VERSION,
+        id: randomUUID(),
+        ts: Date.now(),
+        lib,
+        event,
+        traceId,
+        payload,
+      };
+    }
     channel.publish(envelope);
   } catch {
     // Observability must never break the emitting code path.

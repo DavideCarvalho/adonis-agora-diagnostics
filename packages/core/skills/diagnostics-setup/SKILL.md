@@ -223,8 +223,9 @@ for (const name of Object.values(traceChannelNames('durable', 'step'))) {
 }
 ```
 
-Mechanism: `trace()` checks `anySubscribed(channels)` and takes the bare `fn()` fast
-path when all five sub-channels are unsubscribed.
+Mechanism: `trace()` checks each sub-channel's `hasSubscribers` and takes the bare `fn()`
+fast path when all five are unsubscribed; it reads `performance.now()` only when a phase that
+carries `durationMs` (`end`, `asyncEnd`, or `error`) is subscribed.
 Source: `docs/getting-started.mdx` § Also free when unobserved,
 `packages/core/src/trace.ts`
 

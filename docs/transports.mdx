@@ -109,7 +109,7 @@ Both transports share the same selection engine (`createChannelSelector`) and th
 
 ### Forwarding cost on the emitter
 
-Neither built-in transport does I/O inside `emit()`. A selected event is pushed onto an in-memory queue, and the queue is drained once per event loop turn (`setImmediate`), in emit order across all channels. That drain is where events are serialized and sent, as one batch per turn: one Redis pipeline, or one `dispatchMany` call to the queue. Each event is still its own message or job on the wire.
+Neither built-in transport does I/O inside `emit()`. A selected event is pushed onto an in-memory queue, and the queue is drained once per event loop turn (`setImmediate`), in emit order across all channels. That drain is where events are serialized and sent, as one batch per turn: one authenticated Redis message carrying the turn's events, or one `dispatchMany` call to the queue. Each event is still its own job on the queue; the Redis transport carries the whole turn in one message.
 
 Two consequences:
 
@@ -118,7 +118,7 @@ Two consequences:
 
 ## The Redis transport
 
-`transports.redis(config)` relays over [`@adonisjs/redis`](https://docs.adonisjs.com/guides/digging-deeper/redis) pub/sub. A forwarded event is published to a Redis channel; every other process subscribed to that channel checks the message is authentic and re-emits it onto its local bus. Echoes are suppressed by `nodeId`, and a re-emit guard stops a re-emitted event from being forwarded back — so events never loop. The events of one turn go out as a single ioredis pipeline, one message per event. A payload that can't be serialized (a circular reference) drops only that event.
+`transports.redis(config)` relays over [`@adonisjs/redis`](https://docs.adonisjs.com/guides/digging-deeper/redis) pub/sub. A forwarded event is published to a Redis channel; every other process subscribed to that channel checks the message is authentic and re-emits it onto its local bus. Echoes are suppressed by `nodeId`, and a re-emit guard stops a re-emitted event from being forwarded back — so events never loop. The events of one turn go out as one authenticated Redis message (`{ node, id, ts, envs }`); a turn with no serializable event sends nothing. A payload that can't be serialized (a circular reference) drops only that event. The 2.x wire versions (`s2`/`k2`/`c2`, insecure `{ node, envs }`) are not read by 1.x peers and vice versa: upgrade every Redis relay process together, or point a staged rollout at a new `redisChannel`.
 
 ```ts
 transports.redis({
@@ -647,12 +647,11 @@ stop()
 
 Neither connection is closed by `stop()` — the relay only flushes, unsubscribes and detaches its message listener, because it opened neither. Closing is the caller's job, which is exactly what the `transports.redis` factory does for the `duplicate()` it created.
 
-`pub`/`sub` are typed structurally, so you are not tied to ioredis. Anything with these five methods works, including a fake in a test. `pipeline()` is optional: ioredis has it, and with it a turn's events go out as one pipeline. A client without it gets one `publish` per event in the same drain.
+`pub`/`sub` are typed structurally, so you are not tied to ioredis. Anything with these five methods works, including a fake in a test. A turn's events go out as a single `publish`, so no `pipeline()` is needed.
 
 ```ts
 interface RedisLike {
   publish(channel: string, message: string): unknown
-  pipeline?(): { publish(channel: string, message: string): unknown; exec(): unknown }
   subscribe(channel: string, callback?: (err: Error | null, count: number) => void): unknown
   on(event: 'message', listener: (channel: string, message: string) => void): unknown
   removeListener(event: 'message', listener: (channel: string, message: string) => void): unknown

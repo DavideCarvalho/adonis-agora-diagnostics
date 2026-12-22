@@ -155,7 +155,9 @@ describe('role × redis', () => {
     const spy = new FakeRedis(hub);
     spy.subscribe(RELAY);
     spy.on('message', (_channel, message) =>
-      seen.push(bodyOf<{ env: { payload: unknown } }>(message).env.payload),
+      seen.push(
+        ...bodyOf<{ envs: Array<{ payload: unknown }> }>(message).envs.map((env) => env.payload),
+      ),
     );
     return { hub, seen };
   };

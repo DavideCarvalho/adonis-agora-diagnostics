@@ -5,7 +5,8 @@ import { isRelayed, publishRelayed } from '../relayed.js';
 import { createRemoteChannelGate, DEFAULT_MAX_REMOTE_CHANNELS } from '../remote_channels.js';
 import type { DiagnosticEvent } from '../types.js';
 import {
-  createRelayCodec,
+  type BatchRelayFrame,
+  createRelayBatchCodec,
   isThenable,
   type RelayAuthOptions,
   type RelayRejection,
@@ -24,8 +25,6 @@ export type { ChannelRef };
 /** The minimal Redis pub/sub surface the relay uses. An ioredis instance satisfies it structurally. */
 export interface RedisLike {
   publish(channel: string, message: string): unknown;
-  /** When present, a turn's forwarded events go out as one pipeline instead of one round trip each. */
-  pipeline?(): RedisPipelineLike;
   /**
    * One channel, no callback: ioredis 6 types `subscribe` as variadic channels followed by a
    * required callback (or none), which a single optional-callback signature does not match.
@@ -34,12 +33,6 @@ export interface RedisLike {
   on(event: 'message', listener: (channel: string, message: string) => void): unknown;
   removeListener(event: 'message', listener: (channel: string, message: string) => void): unknown;
   unsubscribe(channel: string): unknown;
-}
-
-/** The slice of an ioredis pipeline the relay uses to batch publishes. */
-export interface RedisPipelineLike {
-  publish(channel: string, message: string): unknown;
-  exec(): unknown;
 }
 
 interface RedisRelayBaseOptions extends RelayAuthOptions {
@@ -190,14 +183,14 @@ export function settle(result: unknown): void {
  * close the `pub`/`sub` connections — the caller owns them.
  *
  * Forwarding happens off the emitter's call stack: selected events are queued and, once per event
- * loop turn, serialized and published in emit order (one Redis message per event, sent as a single
- * pipeline when `pub` supports it).
+ * loop turn, serialized and published in emit order as ONE authenticated Redis message carrying
+ * the turn's events (a batch).
  *
  * Every message is authenticated (see {@link RelayAuthOptions}): with a shared `secret`, with an
  * `@adonis-agora/crypto` key (`crypto`), or not at all with an explicit `insecure: true`. Without
  * one of them this throws. A received message that fails authentication, is over a minute old or
- * was already seen is dropped. A received event re-emits only on a valid `lib`/`event` name, and
- * on a channel this process already knows or one of at most `maxRemoteChannels` new ones.
+ * was already seen is dropped. Each received event re-emits only on a valid `lib`/`event` name,
+ * and on a channel this process already knows or one of at most `maxRemoteChannels` new ones.
  *
  * Usually you don't call this directly: `config/diagnostics.ts` selects it via
  * `transports.redis({ ... })` and the provider starts it for you.
@@ -228,7 +221,7 @@ export function createDiagnosticsRedisRelay(options: DiagnosticsRedisRelayOption
       // a throwing hook must not break the relay
     }
   };
-  const codec = createRelayCodec(options, redisChannel, {
+  const codec = createRelayBatchCodec(options, redisChannel, {
     onReject: (reason) => report(reason),
     onError: (cause) => report('crypto-unavailable', cause),
   });
@@ -251,31 +244,21 @@ export function createDiagnosticsRedisRelay(options: DiagnosticsRedisRelayOption
     try {
       settle(pub.publish(redisChannel, message));
     } catch {
-      // a failing publish drops only its own event
+      // a failing publish drops only this turn's batch
     }
-  };
-
-  const send = (messages: string[]): void => {
-    if (messages.length > 1 && typeof pub.pipeline === 'function') {
-      try {
-        const pipeline = pub.pipeline();
-        for (const message of messages) pipeline.publish(redisChannel, message);
-        settle(pipeline.exec());
-      } catch {
-        // never throw out of the drain
-      }
-      return;
-    }
-    for (const message of messages) publishOne(message);
   };
 
   const outgoing = createSerial();
   const batcher = createTurnBatcher<object>((envs) => {
     outgoing(() => {
-      // An unserializable event is dropped by the codec without affecting the rest of the batch.
+      // Unserializable events are dropped by the codec without affecting the rest of the batch.
       const encoded = codec.encode(nodeId, envs);
-      if (isThenable<string[]>(encoded)) return Promise.resolve(encoded).then(send);
-      send(encoded);
+      if (isThenable<string | null>(encoded)) {
+        return Promise.resolve(encoded).then((message) => {
+          if (message !== null) publishOne(message);
+        });
+      }
+      if (encoded !== null) publishOne(encoded);
       return undefined;
     });
   });
@@ -290,22 +273,26 @@ export function createDiagnosticsRedisRelay(options: DiagnosticsRedisRelayOption
   const selector = createChannelSelector(options, forward);
 
   let stopped = false;
-  const reEmit = (frame: { node: string; env: unknown } | null): void => {
+  const reEmit = (frame: BatchRelayFrame | null): void => {
     if (stopped || !frame || frame.node === nodeId) return; // torn down, dropped, or our own echo
-    const env = frame.env as DiagnosticEvent;
-    if (env === null || typeof env !== 'object' || Array.isArray(env)) return;
-    const verdict = gate.admit(env.lib, env.event);
-    if (verdict !== 'ok') {
-      report(verdict === 'full' ? 'channel-cap' : 'invalid-channel');
-      return;
-    }
-    reEmitting.add(env);
-    try {
-      publishRelayed(env, () => getChannel(env.lib, env.event).publish(env));
-    } catch {
-      // a local subscriber threw — never propagate into the message handler
-    } finally {
-      reEmitting.delete(env);
+    for (const item of frame.envs) {
+      try {
+        const env = item as DiagnosticEvent;
+        if (env === null || typeof env !== 'object' || Array.isArray(env)) continue;
+        const verdict = gate.admit(env.lib, env.event);
+        if (verdict !== 'ok') {
+          report(verdict === 'full' ? 'channel-cap' : 'invalid-channel');
+          continue;
+        }
+        reEmitting.add(env);
+        try {
+          publishRelayed(env, () => getChannel(env.lib, env.event).publish(env));
+        } finally {
+          reEmitting.delete(env);
+        }
+      } catch {
+        // a local subscriber threw — never propagate into the message handler
+      }
     }
   };
 
@@ -314,7 +301,7 @@ export function createDiagnosticsRedisRelay(options: DiagnosticsRedisRelayOption
     if (channel !== redisChannel || typeof raw !== 'string') return;
     const queued = incoming(() => {
       const frame = codec.decode(raw);
-      if (isThenable<{ node: string; env: unknown } | null>(frame)) {
+      if (isThenable<BatchRelayFrame | null>(frame)) {
         return Promise.resolve(frame).then(reEmit);
       }
       reEmit(frame);

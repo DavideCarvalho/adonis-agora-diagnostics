@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { emit, getChannel } from '../src/channel.js';
 import { registeredChannels, resetRegistry } from '../src/registry.js';
@@ -20,9 +20,11 @@ import { FakeHub, FakeRedis } from './fake-redis.js';
 import {
   bodyOf,
   RELAY_CHANNEL,
+  relayKey,
   TEST_RELAY_SECRET as SECRET,
   signBody,
   signed,
+  signedBatch,
 } from './relay-wire.js';
 
 const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -108,10 +110,13 @@ describe('Redis relay configuration', () => {
     expect(JSON.stringify(info)).not.toContain(SECRET);
   });
 
-  it('insecure: true relays the old unauthenticated wire and warns once', async () => {
+  it('insecure: true relays the unauthenticated batch wire and warns once', async () => {
     const warning = vi.spyOn(process, 'emitWarning').mockImplementation(() => {});
     const hub = new FakeHub();
     const { got } = receiver(hub, { insecure: true });
+    inject(hub, JSON.stringify({ node: 'A', envs: [event()] }));
+    expect(got).toHaveLength(1);
+    // The single-event wire of earlier versions is not accepted any more.
     inject(hub, JSON.stringify({ node: 'A', env: event() }));
     expect(got).toHaveLength(1);
     // The warning is per process: a second insecure relay does not repeat it.
@@ -164,6 +169,16 @@ describe('Redis relay, shared secret', () => {
     expect(errors[0]).toMatchObject({ code: RELAY_REJECTED, reason: 'unauthenticated' });
   });
 
+  it('drops a valid single-event s1 message from an older peer', () => {
+    const hub = new FakeHub();
+    const { got, errors } = receiver(hub);
+    const body = JSON.stringify({ node: 'A', id: 'old-1', ts: Date.now(), env: event() });
+    const tag = createHmac('sha256', relayKey(SECRET)).update(`s1\n${body}`).digest('base64url');
+    inject(hub, `s1\n${tag}\n${body}`);
+    expect(got).toEqual([]);
+    expect(errors[0]).toMatchObject({ code: RELAY_REJECTED, reason: 'unauthenticated' });
+  });
+
   it('drops a message signed with another secret, or for another Redis channel', () => {
     const hub = new FakeHub();
     const { got } = receiver(hub);
@@ -181,7 +196,7 @@ describe('Redis relay, shared secret', () => {
     const [, tag] = raw.split('\n');
     inject(
       hub,
-      `s1\n${tag}\n${JSON.stringify({ node: 'A', id: 'x', ts: Date.now(), env: event() })}`,
+      `s2\n${tag}\n${JSON.stringify({ node: 'A', id: 'x', ts: Date.now(), envs: [event()] })}`,
     );
     expect(got).toEqual([]);
   });
@@ -223,7 +238,9 @@ describe('Redis relay, shared secret', () => {
   it('reports each kind of dropped message once, not per message', () => {
     const hub = new FakeHub();
     const { errors } = receiver(hub);
-    for (let i = 0; i < 20; i++) inject(hub, JSON.stringify({ node: 'A', env: event() }));
+    for (let i = 0; i < 20; i++) {
+      inject(hub, JSON.stringify({ node: 'A', envs: [event()] }));
+    }
     expect(errors).toHaveLength(1);
   });
 
@@ -236,6 +253,11 @@ describe('Redis relay, shared secret', () => {
       's1\n',
       's1\nx\n',
       'c1\na\nb',
+      's2',
+      's2\n',
+      's2\nx\n',
+      'c2\na\nb',
+      'k2\nshort',
       signBody('not json'),
       signBody('null'),
     ]) {
@@ -244,6 +266,44 @@ describe('Redis relay, shared secret', () => {
     expect(() => inject(hub, signed('A', null))).not.toThrow();
     expect(() => inject(hub, signed('A', [1, 2]))).not.toThrow();
     expect(got).toEqual([]);
+  });
+});
+
+describe('Redis relay, APP_KEY', () => {
+  const APP_KEY = 'test-app-key-0123456789';
+
+  it('relays a turn as one k2 message encrypted with the derived key', async () => {
+    const hub = new FakeHub();
+    const wire: string[] = [];
+    const spy = new FakeRedis(hub);
+    spy.subscribe(RELAY_CHANNEL);
+    spy.on('message', (_c, raw) => void wire.push(raw));
+    const { got, errors } = receiver(hub, { appKey: APP_KEY }, ['billing', 'paid']);
+    teardowns.push(
+      createDiagnosticsRedisRelay({
+        pub: new FakeRedis(hub),
+        sub: new FakeRedis(hub),
+        libs: ['billing'],
+        nodeId: 'A',
+        appKey: APP_KEY,
+      }),
+    );
+    emit('billing', 'paid', { n: 1 });
+    emit('billing', 'paid', { n: 2 });
+    await nextTurn();
+    expect(wire).toHaveLength(1);
+    expect(wire[0]).toMatch(/^k2\n/);
+    expect(wire[0]).not.toContain('billing');
+    expect(got.map((e) => e.payload)).toEqual([{ n: 1 }, { n: 2 }, { n: 1 }, { n: 2 }]);
+    expect(errors).toEqual([]);
+  });
+
+  it('drops a k2 message from another APP_KEY and the old k1 wire', () => {
+    const hub = new FakeHub();
+    const { got, errors } = receiver(hub, { appKey: APP_KEY });
+    inject(hub, `k1\n${randomBytes(80).toString('base64url')}`);
+    expect(got).toEqual([]);
+    expect(errors[0]?.reason).toBe('unauthenticated');
   });
 });
 
@@ -279,6 +339,14 @@ describe('relayed channel names and the remote channel cap', () => {
     inject(hub, signed('A', event({ event: 'x'.repeat(500) })));
     inject(hub, signed('A', event({ lib: 42 as never })));
     expect(registeredChannels()).toHaveLength(before);
+    expect(errors[0]?.reason).toBe('invalid-channel');
+  });
+
+  it('applies the channel gate per event in a batch', () => {
+    const hub = new FakeHub();
+    const { got, errors } = receiver(hub);
+    inject(hub, signedBatch('A', [event({ lib: 'evil lib' }), event({ payload: { ok: true } })]));
+    expect(got.map((e) => e.payload)).toEqual([{ ok: true }]);
     expect(errors[0]?.reason).toBe('invalid-channel');
   });
 
@@ -415,7 +483,7 @@ describe('Redis relay, @adonis-agora/crypto key', () => {
     ]);
     expect(errors).toEqual([]);
     expect(wire).toHaveLength(1);
-    expect(wire[0]).toMatch(/^c1\nagora:ct1:console-diagnostics:/);
+    expect(wire[0]).toMatch(/^c2\nagora:ct1:console-diagnostics:/);
     expect(wire[0]).not.toContain('inv_secret_123');
     expect(wire[0]).not.toContain('billing');
   });
@@ -479,8 +547,10 @@ describe('Redis relay, @adonis-agora/crypto key', () => {
     // a body under a session key the attacker made up, with a ciphertext of the right key name
     inject(
       hub,
-      `c1\nagora:ct1:console-diagnostics:1:${randomBytes(80).toString('base64url')}\nAAAA`,
+      `c2\nagora:ct1:console-diagnostics:1:${randomBytes(80).toString('base64url')}\nAAAA`,
     );
+    // the single-event crypto wire of earlier versions is not accepted
+    inject(hub, `${raw.replace(/^c2\n/, 'c1\n')}`);
     // the shared-secret wire is not accepted by a crypto relay
     inject(hub, signed('A', event({ lib: 'billing', event: 'paid' })));
     await settled();
@@ -506,7 +576,7 @@ describe('Redis relay, @adonis-agora/crypto key', () => {
     for (let i = 0; i < 200; i++) {
       inject(
         hub,
-        `c1\nagora:ct1:console-diagnostics:1:${randomBytes(60).toString('base64url')}\nAAAA`,
+        `c2\nagora:ct1:console-diagnostics:1:${randomBytes(60).toString('base64url')}\nAAAA`,
       );
     }
     await settled();
@@ -520,7 +590,7 @@ describe('Redis relay, @adonis-agora/crypto key', () => {
       decrypt: () => new Promise(() => {}),
     };
     const { errors } = receiver(hub, { crypto: { cipher: hanging } });
-    const junk = `c1\nagora:ct1:console-diagnostics:1:${randomBytes(60).toString('base64url')}\nAAAA`;
+    const junk = `c2\nagora:ct1:console-diagnostics:1:${randomBytes(60).toString('base64url')}\nAAAA`;
     for (let i = 0; i < 10_050; i++) inject(hub, junk);
     expect(errors.map((e) => e.reason)).toContain('overloaded');
   });

@@ -11,7 +11,7 @@ const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 /** Capture envelopes published to the Redis hub on the relay channel. */
 function hubCapture(hub: FakeHub) {
-  const seen: Array<{ node: string; env: DiagnosticEvent }> = [];
+  const seen: Array<{ node: string; id: string; ts: number; envs: DiagnosticEvent[] }> = [];
   const spy = new FakeRedis(hub);
   spy.subscribe(RELAY_CHANNEL);
   spy.on('message', (_ch, raw) => seen.push(bodyOf(raw)));
@@ -43,9 +43,9 @@ describe('createDiagnosticsRedisRelay', () => {
 
     expect(seen).toHaveLength(1);
     expect(seen[0]?.node).toBe('A');
-    expect(seen[0]?.env.lib).toBe('resilience');
-    expect(seen[0]?.env.event).toBe('circuit-opened');
-    expect(seen[0]?.env.payload).toEqual({ key: 'payments' });
+    expect(seen[0]?.envs[0]?.lib).toBe('resilience');
+    expect(seen[0]?.envs[0]?.event).toBe('circuit-opened');
+    expect(seen[0]?.envs[0]?.payload).toEqual({ key: 'payments' });
   });
 
   it('re-emits a Redis-received event onto the local bus', () => {
@@ -153,7 +153,7 @@ describe('createDiagnosticsRedisRelay', () => {
     await nextTurn();
 
     expect(seen).toHaveLength(1);
-    expect(seen[0]?.env.event).toBe('run.failed');
+    expect(seen[0]?.envs[0]?.event).toBe('run.failed');
   });
 
   it('forwards a future channel of a selected lib (onChannelRegistered)', async () => {
@@ -174,7 +174,7 @@ describe('createDiagnosticsRedisRelay', () => {
     await nextTurn();
 
     expect(seen).toHaveLength(1);
-    expect(seen[0]?.env.event).toBe('decision');
+    expect(seen[0]?.envs[0]?.event).toBe('decision');
   });
 
   it('ignores malformed Redis messages without throwing', () => {
@@ -192,7 +192,8 @@ describe('createDiagnosticsRedisRelay', () => {
     expect(() => sender.publish(RELAY_CHANNEL, 'not json')).not.toThrow();
     expect(() => sender.publish(RELAY_CHANNEL, JSON.stringify({ node: 'X' }))).not.toThrow();
     expect(() => sender.publish(RELAY_CHANNEL, signed('X', 'not an object'))).not.toThrow();
-    expect(() => sender.publish(RELAY_CHANNEL, 's1\nshort')).not.toThrow();
+    expect(() => sender.publish(RELAY_CHANNEL, 's2\nshort')).not.toThrow();
+    expect(() => sender.publish(RELAY_CHANNEL, 's1\ntag\nbody')).not.toThrow();
   });
 
   it('stops forwarding and receiving after teardown', async () => {
@@ -239,17 +240,16 @@ describe('createDiagnosticsRedisRelay', () => {
         emit('resilience', 'circuit-opened', { key: 'p' });
         expect(stringify).not.toHaveBeenCalled();
         expect(relayPub.publishCount).toBe(0);
-        expect(relayPub.pipelineExecCount).toBe(0);
 
         await nextTurn();
-        expect(stringify).toHaveBeenCalledTimes(1);
+        expect(stringify).toHaveBeenCalledTimes(2);
         expect(relayPub.publishCount).toBe(1);
       } finally {
         stringify.mockRestore();
       }
     });
 
-    it('sends N events emitted in one turn as a single pipeline, in emit order', async () => {
+    it('sends N events emitted in one turn as ONE batch message, in emit order', async () => {
       const hub = new FakeHub();
       const seen = hubCapture(hub);
       const relayPub = new FakeRedis(hub);
@@ -268,17 +268,16 @@ describe('createDiagnosticsRedisRelay', () => {
       }
       await nextTurn();
 
-      expect(relayPub.pipelineExecCount).toBe(1);
-      expect(relayPub.publishCount).toBe(0);
-      // one Redis message per event, unchanged wire format
-      expect(seen.map((m) => (m.env.payload as { i: number }).i)).toEqual(
+      expect(relayPub.publishCount).toBe(1);
+      expect(seen).toHaveLength(1);
+      expect(seen[0]?.node).toBe('A');
+      expect(seen[0]?.envs.map((env) => (env.payload as { i: number }).i)).toEqual(
         Array.from({ length: 50 }, (_, i) => i),
       );
-      expect(seen.every((m) => m.node === 'A')).toBe(true);
-      expect(seen.filter((m) => m.env.event === 'run.started')).toHaveLength(25);
+      expect(seen[0]?.envs.filter((env) => env.event === 'run.started')).toHaveLength(25);
     });
 
-    it('publishes one message per event in order when pub has no pipeline()', async () => {
+    it('publishes one batch message in emit order through a plain pub without pipeline()', async () => {
       const hub = new FakeHub();
       const seen = hubCapture(hub);
       const relayPub = new FakeRedis(hub);
@@ -305,8 +304,9 @@ describe('createDiagnosticsRedisRelay', () => {
       expect(relayPub.publishCount).toBe(0);
       await nextTurn();
 
-      expect(relayPub.publishCount).toBe(3);
-      expect(seen.map((m) => (m.env.payload as { n: number }).n)).toEqual([1, 2, 3]);
+      expect(relayPub.publishCount).toBe(1);
+      expect(seen).toHaveLength(1);
+      expect(seen[0]?.envs.map((env) => (env.payload as { n: number }).n)).toEqual([1, 2, 3]);
     });
 
     it('flushes queued events synchronously on teardown', () => {
@@ -325,7 +325,8 @@ describe('createDiagnosticsRedisRelay', () => {
       emit('resilience', 'circuit-closed', { n: 2 });
       teardown();
 
-      expect(seen.map((m) => (m.env.payload as { n: number }).n)).toEqual([1, 2]);
+      expect(seen).toHaveLength(1);
+      expect(seen[0]?.envs.map((env) => (env.payload as { n: number }).n)).toEqual([1, 2]);
     });
 
     it('drops only an unserializable event and never throws into emit() or the flush', async () => {
@@ -348,16 +349,14 @@ describe('createDiagnosticsRedisRelay', () => {
       emit('resilience', 'circuit-opened', { n: 3 });
       await nextTurn();
 
-      expect(seen.map((m) => (m.env.payload as { n: number }).n)).toEqual([1, 3]);
+      expect(seen).toHaveLength(1);
+      expect(seen[0]?.envs.map((env) => (env.payload as { n: number }).n)).toEqual([1, 3]);
     });
 
     it('swallows a throwing publisher', async () => {
       const hub = new FakeHub();
       const throwing = new FakeRedis(hub);
       throwing.publish = () => {
-        throw new Error('down');
-      };
-      throwing.pipeline = () => {
         throw new Error('down');
       };
       teardowns.push(
@@ -383,12 +382,11 @@ describe('createDiagnosticsRedisRelay', () => {
       }
     });
 
-    it('swallows publishes and pipelines whose promise rejects (closed connection)', async () => {
+    it('swallows publish promises that reject (closed connection)', async () => {
       const hub = new FakeHub();
       const closed = new FakeRedis(hub);
       const rejected = () => Promise.reject(new Error('Connection is closed.'));
       closed.publish = rejected as unknown as FakeRedis['publish'];
-      closed.pipeline = () => ({ publish: () => undefined, exec: rejected });
       teardowns.push(
         createDiagnosticsRedisRelay({
           secret: SECRET,
@@ -401,9 +399,9 @@ describe('createDiagnosticsRedisRelay', () => {
       const unhandled = vi.fn();
       process.on('unhandledRejection', unhandled);
       try {
-        emit('resilience', 'circuit-opened', { n: 1 }); // single publish
+        emit('resilience', 'circuit-opened', { n: 1 }); // single-event batch
         await nextTurn();
-        emit('resilience', 'circuit-opened', { n: 2 }); // pipeline
+        emit('resilience', 'circuit-opened', { n: 2 }); // multi-event batch
         emit('resilience', 'circuit-opened', { n: 3 });
         await nextTurn();
         await nextTurn();

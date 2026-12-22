@@ -133,6 +133,16 @@ export interface RelayFrame {
   ts?: number;
 }
 
+/** One relayed turn's events, as the receiving side gets them after authentication. */
+export interface BatchRelayFrame {
+  node: string;
+  envs: unknown[];
+  /** The message id (authenticated modes only). */
+  id?: string;
+  /** When the message was made (authenticated modes only). */
+  ts?: number;
+}
+
 /** Why a relay message was dropped. */
 export type RelayRejection =
   | 'unauthenticated'
@@ -148,6 +158,15 @@ export interface RelayCodec {
   encode(node: string, envs: readonly object[]): string[] | Promise<string[]>;
   /** Authenticate and decode one message: `null` drops it (and reports why). */
   decode(raw: string): RelayFrame | null | Promise<RelayFrame | null>;
+}
+
+/** Encodes and decodes batch relay messages (one message per turn) for one Redis channel. */
+export interface RelayBatchCodec {
+  readonly mode: 'appKey' | 'secret' | 'crypto' | 'insecure';
+  /** Encode a turn's events into one message, or `null` when none can be serialized. */
+  encode(node: string, envs: readonly object[]): string | null | Promise<string | null>;
+  /** Authenticate and decode one batch message: `null` drops it (and reports why). */
+  decode(raw: string): BatchRelayFrame | null | Promise<BatchRelayFrame | null>;
 }
 
 const isThenable = <T>(value: unknown): value is PromiseLike<T> =>
@@ -239,6 +258,63 @@ function openBody(
   if (now - parsed.ts > maxAgeMs || parsed.ts - now > MAX_RELAY_SKEW_MS) return reject('stale');
   if (guard && !guard.accept(parsed.id, now)) return reject('replayed');
   return parsed as Body;
+}
+
+interface BatchBody {
+  node: string;
+  id: string;
+  ts: number;
+  envs: unknown[];
+}
+
+/** Serialize each event on its own, leaving out the ones that cannot be (a circular payload). */
+function serializeEnvs(envs: readonly object[]): string[] {
+  const out: string[] = [];
+  for (const env of envs) {
+    try {
+      const text = JSON.stringify(env);
+      if (typeof text === 'string') out.push(text);
+    } catch {
+      // an unserializable event is dropped without affecting the rest of the batch
+    }
+  }
+  return out;
+}
+
+/** Build the `{ node, id, ts, envs }` body of one batch, or `null` when no event serialized. */
+function batchBody(node: string, envs: readonly object[]): string | null {
+  const items = serializeEnvs(envs);
+  if (items.length === 0) return null;
+  return `{"node":${JSON.stringify(node)},"id":"${randomUUID()}","ts":${Date.now()},"envs":[${items.join(',')}]}`;
+}
+
+/** Parse an authenticated batch body and check its freshness and id once for the whole batch. */
+function openBatchBody(
+  text: string,
+  guard: ReplayGuard | null,
+  maxAgeMs: number,
+  reject: Reject,
+): BatchBody | null {
+  let parsed: Partial<BatchBody>;
+  try {
+    parsed = JSON.parse(text) as Partial<BatchBody>;
+  } catch {
+    return reject('malformed');
+  }
+  if (
+    parsed === null ||
+    typeof parsed !== 'object' ||
+    typeof parsed.node !== 'string' ||
+    typeof parsed.id !== 'string' ||
+    typeof parsed.ts !== 'number' ||
+    !Array.isArray(parsed.envs)
+  ) {
+    return reject('malformed');
+  }
+  const now = Date.now();
+  if (now - parsed.ts > maxAgeMs || parsed.ts - now > MAX_RELAY_SKEW_MS) return reject('stale');
+  if (guard && !guard.accept(parsed.id, now)) return reject('replayed');
+  return parsed as BatchBody;
 }
 
 function releaseSecret(secret: RelaySecret, name = 'secret'): string {
@@ -345,6 +421,76 @@ function secretCodec(
   };
 }
 
+/** `APP_KEY` mode for Redis batches: `k2\n<iv | tag | AES-256-GCM(body)>`, AAD bound to `k2`. */
+function appKeyBatchCodec(
+  appKey: RelaySecret,
+  redisChannel: string,
+  policy: ResolvedPolicy,
+  reject: Reject,
+): RelayBatchCodec {
+  const key = deriveRelayKey(appKey);
+  const aad = Buffer.from(JSON.stringify(['agora:diagnostics-relay', 'k2', redisChannel]));
+  const guard = policy.replayGuard ? new ReplayGuard() : null;
+  return {
+    mode: 'appKey',
+    encode(node, envs) {
+      const text = batchBody(node, envs);
+      if (text === null) return null;
+      const iv = randomBytes(12);
+      const gcm = createCipheriv('aes-256-gcm', key, iv);
+      gcm.setAAD(aad);
+      const sealed = Buffer.concat([gcm.update(text, 'utf8'), gcm.final()]);
+      return `k2\n${Buffer.concat([iv, gcm.getAuthTag(), sealed]).toString('base64url')}`;
+    },
+    decode(raw) {
+      const parts = fields(raw, 2);
+      if (parts?.[0] !== 'k2') return reject('unauthenticated');
+      let text: string;
+      try {
+        const wire = Buffer.from(parts[1] as string, 'base64url');
+        if (wire.length < 29) return reject('unauthenticated');
+        const gcm = createDecipheriv('aes-256-gcm', key, wire.subarray(0, 12));
+        gcm.setAAD(aad);
+        gcm.setAuthTag(wire.subarray(12, 28));
+        text = Buffer.concat([gcm.update(wire.subarray(28)), gcm.final()]).toString('utf8');
+      } catch {
+        return reject('unauthenticated');
+      }
+      const parsed = openBatchBody(text, guard, policy.maxAgeMs, reject);
+      return parsed && { node: parsed.node, envs: parsed.envs, id: parsed.id, ts: parsed.ts };
+    },
+  };
+}
+
+/** Shared-secret mode for Redis batches: `s2\n<mac>\n<body>` with `{ node, id, ts, envs }`. */
+function secretBatchCodec(
+  secret: RelaySecret,
+  redisChannel: string,
+  policy: ResolvedPolicy,
+  reject: Reject,
+): RelayBatchCodec {
+  const key = createHmac('sha256', releaseSecret(secret))
+    .update(`agora:diagnostics-relay:${redisChannel}`)
+    .digest();
+  const guard = policy.replayGuard ? new ReplayGuard() : null;
+  return {
+    mode: 'secret',
+    encode(node, envs) {
+      const text = batchBody(node, envs);
+      if (text === null) return null;
+      return `s2\n${mac(key, 's2', text)}\n${text}`;
+    },
+    decode(raw) {
+      const parts = fields(raw, 3);
+      if (parts?.[0] !== 's2') return reject('unauthenticated');
+      const [, tag, text] = parts as [string, string, string];
+      if (!sameMac(mac(key, 's2', text), tag)) return reject('unauthenticated');
+      const parsed = openBatchBody(text, guard, policy.maxAgeMs, reject);
+      return parsed && { node: parsed.node, envs: parsed.envs, id: parsed.id, ts: parsed.ts };
+    },
+  };
+}
+
 interface SessionKey {
   sealed: string;
   key: Buffer;
@@ -352,18 +498,24 @@ interface SessionKey {
   iat: number;
 }
 
-/**
- * Crypto mode: `c1\n<sealed session key>\n<iv | tag | AES-256-GCM(body)>`. The session key is sealed
- * with the crypto key (AAD bound to the Redis channel) together with the sender's node id and issue
- * time; each body is encrypted with it, its AAD bound to the channel and the sealed session key.
- */
-function cryptoCodec(
+interface CryptoCore {
+  owns(ciphertext: string): boolean;
+  seal(node: string): SessionKey | Promise<SessionKey>;
+  open(sealed: string): SessionKey | null | Promise<SessionKey | null>;
+  frameAad(sealed: string): Buffer;
+  encrypt(session: SessionKey, sessionAad: Buffer, text: string): string;
+  decrypt(session: SessionKey, sessionAad: Buffer, wire: string): string | null;
+  readonly guard: ReplayGuard | null;
+}
+
+/** Shared session-key handling of the `crypto` mode (single-event `c1` and batch `c2` wires). */
+function createCryptoCore(
   options: RelayCryptoOptions,
   redisChannel: string,
   policy: ResolvedPolicy,
   reject: Reject,
   onError: (error: unknown) => void,
-): RelayCodec {
+): CryptoCore {
   // A session key must outlive the oldest message it may still have to open.
   const sessionMaxAge = Math.max(
     SESSION_KEY_MAX_AGE_MS,
@@ -442,21 +594,6 @@ function cryptoCodec(
   };
 
   const frameAad = (sealed: string) => Buffer.from(`${aad}\n${sealed}`);
-  const frame = (session: SessionKey, envs: readonly object[]): string[] => {
-    const out: string[] = [];
-    const sessionAad = frameAad(session.sealed);
-    for (const env of envs) {
-      const text = body(session.node, env);
-      if (text === null) continue;
-      const iv = randomBytes(12);
-      const gcm = createCipheriv('aes-256-gcm', session.key, iv);
-      gcm.setAAD(sessionAad);
-      const sealedBody = Buffer.concat([gcm.update(text, 'utf8'), gcm.final()]);
-      const wire = Buffer.concat([iv, gcm.getAuthTag(), sealedBody]).toString('base64url');
-      out.push(`c1\n${session.sealed}\n${wire}`);
-    }
-    return out;
-  };
 
   // Receiving side: session keys already opened, and the budget for opening unknown ones.
   const opened = new Map<string, SessionKey>();
@@ -526,31 +663,68 @@ function cryptoCodec(
     return promise;
   };
 
-  const check = (session: SessionKey | null, wire: string): RelayFrame | null => {
-    if (!session) return reject('unauthenticated');
+  const encrypt = (session: SessionKey, sessionAad: Buffer, text: string): string => {
+    const iv = randomBytes(12);
+    const gcm = createCipheriv('aes-256-gcm', session.key, iv);
+    gcm.setAAD(sessionAad);
+    const sealedBody = Buffer.concat([gcm.update(text, 'utf8'), gcm.final()]);
+    return Buffer.concat([iv, gcm.getAuthTag(), sealedBody]).toString('base64url');
+  };
+
+  const decrypt = (session: SessionKey, sessionAad: Buffer, wire: string): string | null => {
     if (Date.now() - session.iat > sessionMaxAge) return reject('stale');
-    let text: string;
     try {
       const raw = Buffer.from(wire, 'base64url');
       if (raw.length < 29) return reject('unauthenticated');
       const gcm = createDecipheriv('aes-256-gcm', session.key, raw.subarray(0, 12));
-      gcm.setAAD(frameAad(session.sealed));
+      gcm.setAAD(sessionAad);
       gcm.setAuthTag(raw.subarray(12, 28));
-      text = Buffer.concat([gcm.update(raw.subarray(28)), gcm.final()]).toString('utf8');
+      return Buffer.concat([gcm.update(raw.subarray(28)), gcm.final()]).toString('utf8');
     } catch {
       return reject('unauthenticated');
     }
-    const parsed = openBody(text, guard, policy.maxAgeMs, reject);
+  };
+
+  return { owns, seal, open, frameAad, encrypt, decrypt, guard };
+}
+
+/**
+ * Crypto mode: `c1\n<sealed session key>\n<iv | tag | AES-256-GCM(body)>`. The session key is sealed
+ * with the crypto key (AAD bound to the Redis channel) together with the sender's node id and issue
+ * time; each body is encrypted with it, its AAD bound to the channel and the sealed session key.
+ */
+function cryptoCodec(
+  options: RelayCryptoOptions,
+  redisChannel: string,
+  policy: ResolvedPolicy,
+  reject: Reject,
+  onError: (error: unknown) => void,
+): RelayCodec {
+  const core = createCryptoCore(options, redisChannel, policy, reject, onError);
+  const frame = (session: SessionKey, envs: readonly object[]): string[] => {
+    const out: string[] = [];
+    const sessionAad = core.frameAad(session.sealed);
+    for (const env of envs) {
+      const text = body(session.node, env);
+      if (text === null) continue;
+      out.push(`c1\n${session.sealed}\n${core.encrypt(session, sessionAad, text)}`);
+    }
+    return out;
+  };
+  const check = (session: SessionKey | null, wire: string): RelayFrame | null => {
+    if (!session) return reject('unauthenticated');
+    const text = core.decrypt(session, core.frameAad(session.sealed), wire);
+    if (text === null) return null;
+    const parsed = openBody(text, core.guard, policy.maxAgeMs, reject);
     if (!parsed) return null;
     // A session key speaks only for the node that sealed it.
     if (parsed.node !== session.node) return reject('unauthenticated');
     return { node: parsed.node, env: parsed.env, id: parsed.id, ts: parsed.ts };
   };
-
   return {
     mode: 'crypto',
     encode(node, envs) {
-      const session = seal(node);
+      const session = core.seal(node);
       if (isThenable<SessionKey>(session)) {
         return session.then(
           (s) => frame(s, envs),
@@ -566,8 +740,64 @@ function cryptoCodec(
       const parts = fields(raw, 3);
       if (parts?.[0] !== 'c1') return reject('unauthenticated');
       const [, sealed, wire] = parts as [string, string, string];
-      if (!owns(sealed)) return reject('unauthenticated');
-      const session = open(sealed);
+      if (!core.owns(sealed)) return reject('unauthenticated');
+      const session = core.open(sealed);
+      if (isThenable<SessionKey | null>(session)) {
+        return Promise.resolve(session).then((s) => check(s, wire));
+      }
+      return check(session, wire);
+    },
+  };
+}
+
+/**
+ * Crypto mode for Redis batches: `c2\n<sealed session key>\n<iv | tag | AES-256-GCM(body)>`, where
+ * `body` is `{ node, id, ts, envs }`; the session key and its AAD are the same as in `c1`.
+ */
+function cryptoBatchCodec(
+  options: RelayCryptoOptions,
+  redisChannel: string,
+  policy: ResolvedPolicy,
+  reject: Reject,
+  onError: (error: unknown) => void,
+): RelayBatchCodec {
+  const core = createCryptoCore(options, redisChannel, policy, reject, onError);
+  const frame = (session: SessionKey, envs: readonly object[]): string | null => {
+    const text = batchBody(session.node, envs);
+    if (text === null) return null;
+    return `c2\n${session.sealed}\n${core.encrypt(session, core.frameAad(session.sealed), text)}`;
+  };
+  const check = (session: SessionKey | null, wire: string): BatchRelayFrame | null => {
+    if (!session) return reject('unauthenticated');
+    const text = core.decrypt(session, core.frameAad(session.sealed), wire);
+    if (text === null) return null;
+    const parsed = openBatchBody(text, core.guard, policy.maxAgeMs, reject);
+    if (!parsed) return null;
+    // A session key speaks only for the node that sealed it.
+    if (parsed.node !== session.node) return reject('unauthenticated');
+    return { node: parsed.node, envs: parsed.envs, id: parsed.id, ts: parsed.ts };
+  };
+  return {
+    mode: 'crypto',
+    encode(node, envs) {
+      const session = core.seal(node);
+      if (isThenable<SessionKey>(session)) {
+        return session.then(
+          (s) => frame(s, envs),
+          (error: unknown) => {
+            onError(error);
+            return null;
+          },
+        );
+      }
+      return frame(session, envs);
+    },
+    decode(raw) {
+      const parts = fields(raw, 3);
+      if (parts?.[0] !== 'c2') return reject('unauthenticated');
+      const [, sealed, wire] = parts as [string, string, string];
+      if (!core.owns(sealed)) return reject('unauthenticated');
+      const session = core.open(sealed);
       if (isThenable<SessionKey | null>(session)) {
         return Promise.resolve(session).then((s) => check(s, wire));
       }
@@ -604,6 +834,30 @@ function insecureCodec(reject: Reject): RelayCodec {
   };
 }
 
+/** The batch wire of earlier versions: `{ node, envs }`, unauthenticated. */
+function insecureBatchCodec(reject: Reject): RelayBatchCodec {
+  return {
+    mode: 'insecure',
+    encode(node, envs) {
+      const items = serializeEnvs(envs);
+      if (items.length === 0) return null;
+      return `{"node":${JSON.stringify(node)},"envs":[${items.join(',')}]}`;
+    },
+    decode(raw) {
+      let parsed: { node?: unknown; envs?: unknown };
+      try {
+        parsed = JSON.parse(raw) as { node?: unknown; envs?: unknown };
+      } catch {
+        return reject('malformed');
+      }
+      if (parsed === null || typeof parsed !== 'object' || !Array.isArray(parsed.envs)) {
+        return reject('malformed');
+      }
+      return { node: typeof parsed.node === 'string' ? parsed.node : '', envs: parsed.envs };
+    },
+  };
+}
+
 /**
  * The error a relay without authentication fails with: the zero-configuration path first, then the
  * explicit ones. `what` names the relay (`the Redis relay`, `the queue transport`).
@@ -629,13 +883,11 @@ export function relayAuthMode(
   return 'none';
 }
 
-/** The codec for `options`; throws when no (or more than one) mode is configured. */
-export function createRelayCodec(
+function resolveRelayPolicy(
   options: RelayAuthOptions,
-  redisChannel: string,
   hooks: { onReject: (reason: RelayRejection) => void; onError: (error: unknown) => void },
-  policy: RelayPolicy & { what?: string } = {},
-): RelayCodec {
+  policy: RelayPolicy & { what?: string },
+): { resolved: ResolvedPolicy; reject: Reject } {
   const modes = [
     options.appKey !== undefined,
     options.secret !== undefined,
@@ -660,6 +912,17 @@ export function createRelayCodec(
     hooks.onReject(reason);
     return null;
   };
+  return { resolved, reject };
+}
+
+/** The codec for `options`; throws when no (or more than one) mode is configured. */
+export function createRelayCodec(
+  options: RelayAuthOptions,
+  redisChannel: string,
+  hooks: { onReject: (reason: RelayRejection) => void; onError: (error: unknown) => void },
+  policy: RelayPolicy & { what?: string } = {},
+): RelayCodec {
+  const { resolved, reject } = resolveRelayPolicy(options, hooks, policy);
   if (options.appKey !== undefined) {
     return appKeyCodec(options.appKey, redisChannel, resolved, reject);
   }
@@ -670,6 +933,26 @@ export function createRelayCodec(
     return cryptoCodec(options.crypto, redisChannel, resolved, reject, hooks.onError);
   }
   return insecureCodec(reject);
+}
+
+/** The batch codec for the Redis relay; throws when no (or more than one) mode is configured. */
+export function createRelayBatchCodec(
+  options: RelayAuthOptions,
+  redisChannel: string,
+  hooks: { onReject: (reason: RelayRejection) => void; onError: (error: unknown) => void },
+  policy: RelayPolicy & { what?: string } = {},
+): RelayBatchCodec {
+  const { resolved, reject } = resolveRelayPolicy(options, hooks, policy);
+  if (options.appKey !== undefined) {
+    return appKeyBatchCodec(options.appKey, redisChannel, resolved, reject);
+  }
+  if (options.secret !== undefined) {
+    return secretBatchCodec(options.secret, redisChannel, resolved, reject);
+  }
+  if (options.crypto !== undefined && options.crypto !== false) {
+    return cryptoBatchCodec(options.crypto, redisChannel, resolved, reject, hooks.onError);
+  }
+  return insecureBatchCodec(reject);
 }
 
 export { isThenable };

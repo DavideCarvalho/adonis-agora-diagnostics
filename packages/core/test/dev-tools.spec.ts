@@ -96,6 +96,47 @@ describe('recent-events buffer', () => {
   it('rejects a bad size', () => {
     expect(() => new RecentEventsBuffer(0)).toThrow(/positive integer/);
   });
+
+  it('boundPayload keeps primitives, short strings and odd values identical to the slow path', () => {
+    expect(boundPayload(undefined)).toBeUndefined();
+    expect(boundPayload(null)).toBeNull();
+    expect(boundPayload(true)).toBe(true);
+    expect(boundPayload(42)).toBe(42);
+    expect(boundPayload(Number.NaN)).toBeNaN();
+    expect(boundPayload('ok')).toBe('ok');
+    expect(boundPayload('x'.repeat(400))).toBe('x'.repeat(400));
+    expect(boundPayload(10n)).toBe('[unserializable]');
+    expect(boundPayload(Symbol('s'))).toBeUndefined();
+    expect(boundPayload(() => 1)).toBeUndefined();
+    expect(boundPayload('é'.repeat(2000))).toMatchObject({ truncated: true });
+    expect(boundPayload('é'.repeat(500))).toBe('é'.repeat(500));
+    expect(boundPayload({ n: 1n })).toBe('[unserializable]');
+  });
+
+  it('push keeps the envelope fields and omits absent optional keys', () => {
+    const buffer = new RecentEventsBuffer(10);
+    buffer.push({ ts: 1, lib: 'a', event: 'b', payload: 'ok' });
+    buffer.push({
+      ts: 2,
+      lib: 'a',
+      event: 'b',
+      payload: { n: 1 },
+      traceId: 't',
+      durationMs: 3,
+      app: 'hub',
+    });
+    const [newest, oldest] = buffer.list();
+    expect(Object.keys(oldest ?? {})).toEqual(['ts', 'lib', 'event', 'payload']);
+    expect(Object.keys(newest ?? {})).toEqual([
+      'ts',
+      'lib',
+      'event',
+      'traceId',
+      'durationMs',
+      'app',
+      'payload',
+    ]);
+  });
 });
 
 describe('recent-events buffer: spans, paging, stateful patterns', () => {

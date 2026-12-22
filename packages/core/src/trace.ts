@@ -58,16 +58,31 @@ interface SpanChannels {
  * insert; every call after returns the cached object.
  */
 const spanCache = new Map<string, Map<string, SpanChannels>>();
+// One-entry memo in front of spanCache, mirroring channel.ts.
+let lastLib: string | undefined;
+let lastEvent: string | undefined;
+let lastChannels: SpanChannels | undefined;
 
 // Drop the memo cache whenever the registry is reset (test-only), so the next
 // trace re-registers the base channel. Mirrors channel.ts.
-onRegistryReset(() => spanCache.clear());
+onRegistryReset(() => {
+  spanCache.clear();
+  lastLib = undefined;
+  lastEvent = undefined;
+  lastChannels = undefined;
+});
 
 function getSpanChannels(lib: string, event: string): SpanChannels {
+  if (lib === lastLib && event === lastEvent && lastChannels !== undefined) return lastChannels;
   let byEvent = spanCache.get(lib);
   if (byEvent !== undefined) {
     const cached = byEvent.get(event);
-    if (cached !== undefined) return cached;
+    if (cached !== undefined) {
+      lastLib = lib;
+      lastEvent = event;
+      lastChannels = cached;
+      return cached;
+    }
   } else {
     byEvent = new Map<string, SpanChannels>();
     spanCache.set(lib, byEvent);
@@ -85,18 +100,10 @@ function getSpanChannels(lib: string, event: string): SpanChannels {
   // the base name can derive all five span sub-channels via traceChannelNames.
   registerChannel(channels.base);
   byEvent.set(event, channels);
+  lastLib = lib;
+  lastEvent = event;
+  lastChannels = channels;
   return channels;
-}
-
-/** True when ANY of the five span sub-channels currently has a subscriber. */
-function anySubscribed(ch: SpanChannels): boolean {
-  return (
-    ch.start.hasSubscribers ||
-    ch.end.hasSubscribers ||
-    ch.asyncStart.hasSubscribers ||
-    ch.asyncEnd.hasSubscribers ||
-    ch.error.hasSubscribers
-  );
 }
 
 let spanCounter = 0;
@@ -181,49 +188,67 @@ export function trace<TLib extends LibOf, TEvent extends EventOf<TLib>, R>(
   opts?: TraceOptions,
 ): R {
   const channels = getSpanChannels(lib, event);
+  const hasStart = channels.start.hasSubscribers;
+  const hasEnd = channels.end.hasSubscribers;
+  const hasAsyncStart = channels.asyncStart.hasSubscribers;
+  const hasAsyncEnd = channels.asyncEnd.hasSubscribers;
+  const hasError = channels.error.hasSubscribers;
 
   // Hot path: nothing is listening → run fn directly, allocate nothing.
-  if (!anySubscribed(channels)) {
+  if (!(hasStart || hasEnd || hasAsyncStart || hasAsyncEnd || hasError)) {
     return fn();
   }
 
   const spanId = nextSpanId();
   const traceId = opts?.traceId ?? resolveTraceId();
-  const startedAt = performance.now();
+  // Timing is only needed by the phases that carry durationMs.
+  const startedAt = hasEnd || hasAsyncEnd || hasError ? performance.now() : 0;
 
-  publishPhase(channels.start, 'start', lib, event, spanId, traceId, { payload });
+  if (hasStart) {
+    publishPhase(channels.start, 'start', lib, event, spanId, traceId, { payload });
+  }
 
   let result: R;
   try {
     result = fn();
   } catch (error) {
-    publishPhase(channels.error, 'error', lib, event, spanId, traceId, {
-      error,
-      durationMs: performance.now() - startedAt,
-    });
+    if (hasError) {
+      publishPhase(channels.error, 'error', lib, event, spanId, traceId, {
+        error,
+        durationMs: performance.now() - startedAt,
+      });
+    }
     throw error;
   }
 
   if (isPromiseLike(result)) {
     // Async op: end marks the synchronous portion completing; asyncStart marks
     // the continuation; asyncEnd carries the settled result/error + duration.
-    publishPhase(channels.end, 'end', lib, event, spanId, traceId, {
-      durationMs: performance.now() - startedAt,
-    });
-    publishPhase(channels.asyncStart, 'asyncStart', lib, event, spanId, traceId, {});
+    if (hasEnd) {
+      publishPhase(channels.end, 'end', lib, event, spanId, traceId, {
+        durationMs: performance.now() - startedAt,
+      });
+    }
+    if (hasAsyncStart) {
+      publishPhase(channels.asyncStart, 'asyncStart', lib, event, spanId, traceId, {});
+    }
     const settled = Promise.resolve(result).then(
       (value) => {
-        publishPhase(channels.asyncEnd, 'asyncEnd', lib, event, spanId, traceId, {
-          result: value,
-          durationMs: performance.now() - startedAt,
-        });
+        if (hasAsyncEnd) {
+          publishPhase(channels.asyncEnd, 'asyncEnd', lib, event, spanId, traceId, {
+            result: value,
+            durationMs: performance.now() - startedAt,
+          });
+        }
         return value;
       },
       (error) => {
-        publishPhase(channels.error, 'error', lib, event, spanId, traceId, {
-          error,
-          durationMs: performance.now() - startedAt,
-        });
+        if (hasError) {
+          publishPhase(channels.error, 'error', lib, event, spanId, traceId, {
+            error,
+            durationMs: performance.now() - startedAt,
+          });
+        }
         throw error;
       },
     );
@@ -231,10 +256,12 @@ export function trace<TLib extends LibOf, TEvent extends EventOf<TLib>, R>(
   }
 
   // Sync success.
-  publishPhase(channels.end, 'end', lib, event, spanId, traceId, {
-    result,
-    durationMs: performance.now() - startedAt,
-  });
+  if (hasEnd) {
+    publishPhase(channels.end, 'end', lib, event, spanId, traceId, {
+      result,
+      durationMs: performance.now() - startedAt,
+    });
+  }
   return result;
 }
 

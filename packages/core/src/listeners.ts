@@ -58,12 +58,18 @@ interface PendingRef {
   settled: boolean;
 }
 
+/**
+ * `lib` → (`event` → matching listeners), rebuilt lazily after any registry change. The union keeps
+ * a process sharing the global slot with an older copy of this package (which keys the map by
+ * `lib\0event`) working: both copies clear the whole map on any registry change.
+ */
+type ListenerMatchCache = Map<string, RegisteredListener[] | Map<string, RegisteredListener[]>>;
+
 interface ListenerState {
   listeners: Map<string, RegisteredListener>;
   pending: Set<PendingRef>;
   changeHandlers: Set<() => void>;
-  /** `lib\0event` → matching listeners, rebuilt lazily after any registry change. */
-  matchCache: Map<string, RegisteredListener[]>;
+  matchCache: ListenerMatchCache;
 }
 
 const state = globalSlot<ListenerState>(capability('diagnostics', 'listeners'), () => ({
@@ -233,12 +239,16 @@ function matches(listener: RegisteredListener, lib: string, event: string): bool
 
 /** The listeners that receive an event on `agora:<lib>:<event>`. */
 export function listenersFor(lib: string, event: string): RegisteredListener[] {
-  const key = `${lib}\0${event}`;
-  let hit = state.matchCache.get(key);
-  if (hit === undefined) {
-    hit = registeredListeners().filter((listener) => matches(listener, lib, event));
-    state.matchCache.set(key, hit);
+  let byEvent = state.matchCache.get(lib);
+  if (byEvent instanceof Map) {
+    const hit = byEvent.get(event);
+    if (hit !== undefined) return hit;
+  } else {
+    byEvent = new Map<string, RegisteredListener[]>();
+    state.matchCache.set(lib, byEvent);
   }
+  const hit = registeredListeners().filter((listener) => matches(listener, lib, event));
+  byEvent.set(event, hit);
   return hit;
 }
 

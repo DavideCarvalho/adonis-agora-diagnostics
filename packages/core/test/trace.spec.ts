@@ -1,5 +1,5 @@
 import diagnostics_channel from 'node:diagnostics_channel';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { channelName } from '../src/channel.js';
 import { setContextAccessor } from '../src/context_accessor.js';
 import { resetRegistry } from '../src/registry.js';
@@ -193,6 +193,44 @@ describe('trace', () => {
     const id = cap.start[0]?.spanId;
     expect(typeof id).toBe('string');
     expect(cap.end[0]?.spanId).toBe(id);
+  });
+
+  it('only reads the clock and builds envelopes for phases that have subscribers', () => {
+    const start = capture(traceChannelNames('authz', 'start-only').start);
+    stop = start.stop;
+    const now = vi.spyOn(performance, 'now');
+
+    const out = trace('authz', 'start-only', () => 42, { subject: 'u1' });
+
+    expect(out).toBe(42);
+    expect(start.events).toHaveLength(1);
+    expect(start.events[0]?.phase).toBe('start');
+    expect(start.events[0]?.payload).toEqual({ subject: 'u1' });
+    // No timing phase is subscribed: no performance.now() call and no end envelope work.
+    expect(now).not.toHaveBeenCalled();
+    now.mockRestore();
+  });
+
+  it('keeps timing for end/error-only subscribers', () => {
+    const end = capture(traceChannelNames('authz', 'end-only').end);
+    const error = capture(traceChannelNames('authz', 'end-only').error);
+    stop = () => {
+      end.stop();
+      error.stop();
+    };
+
+    expect(trace('authz', 'end-only', () => 'ok')).toBe('ok');
+    expect(() =>
+      trace('authz', 'end-only', () => {
+        throw new Error('nope');
+      }),
+    ).toThrow('nope');
+
+    expect(end.events).toHaveLength(1);
+    expect(end.events[0]?.durationMs).toBeGreaterThanOrEqual(0);
+    expect(error.events).toHaveLength(1);
+    expect(error.events[0]?.durationMs).toBeGreaterThanOrEqual(0);
+    expect(error.events[0]?.error).toBeInstanceOf(Error);
   });
 
   it('near-zero cost with no subscribers: still runs fn and returns, no throw', () => {

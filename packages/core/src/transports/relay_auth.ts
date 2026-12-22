@@ -444,12 +444,13 @@ function cryptoCodec(
   const frameAad = (sealed: string) => Buffer.from(`${aad}\n${sealed}`);
   const frame = (session: SessionKey, envs: readonly object[]): string[] => {
     const out: string[] = [];
+    const sessionAad = frameAad(session.sealed);
     for (const env of envs) {
       const text = body(session.node, env);
       if (text === null) continue;
       const iv = randomBytes(12);
       const gcm = createCipheriv('aes-256-gcm', session.key, iv);
-      gcm.setAAD(frameAad(session.sealed));
+      gcm.setAAD(sessionAad);
       const sealedBody = Buffer.concat([gcm.update(text, 'utf8'), gcm.final()]);
       const wire = Buffer.concat([iv, gcm.getAuthTag(), sealedBody]).toString('base64url');
       out.push(`c1\n${session.sealed}\n${wire}`);

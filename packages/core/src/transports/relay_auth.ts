@@ -135,11 +135,7 @@ export interface RelayFrame {
 
 /** Why a relay message was dropped. */
 export type RelayRejection =
-  | 'unauthenticated'
-  | 'stale'
-  | 'replayed'
-  | 'malformed'
-  | 'crypto-unavailable';
+  'unauthenticated' | 'stale' | 'replayed' | 'malformed' | 'crypto-unavailable';
 
 /** Encodes and decodes relay messages for one Redis channel (or one kind of queue job). */
 export interface RelayCodec {

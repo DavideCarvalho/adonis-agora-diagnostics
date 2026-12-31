@@ -1,5 +1,11 @@
 # @adonis-agora/diagnostics
 
+## 1.1.2
+
+### Patch Changes
+
+- [#253](https://github.com/DavideCarvalho/adonis-agora-diagnostics/pull/253) [`9c6aca4`](https://github.com/DavideCarvalho/adonis-agora-diagnostics/commit/9c6aca47dd2db2ac9e2d21edffcf7e716100271d) Thanks [@DavideCarvalho](https://github.com/DavideCarvalho)! - Accept `@adonisjs/queue` 0.8 as a peer. Versions 0.6 and 0.7 still work.
+
 ## 1.1.1
 
 ### Patch Changes
